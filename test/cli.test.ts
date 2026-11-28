@@ -283,9 +283,41 @@ describe("bb-events threads follow-events", () => {
     const lines = await cli.waitForLines(151)
     cli.controller.abort()
     expect(await exit).toBe(0)
-    expect(requested).toEqual([10, 110])
+    expect(requested.slice(0, 2)).toEqual([10, 110])
     expect(recordSchema.parse(lines[1]?.["Event"])["seq"]).toBe(11)
     expect(recordSchema.parse(lines[150]?.["Event"])["seq"]).toBe(160)
+  })
+
+  test("writes pages in order when they are fetched at once and the sequence has gaps", async () => {
+    const bb = ws.link(socketUrl)
+    const present = events(1, 1000).filter((event) => Number(event["seq"]) % 7 !== 0)
+    server.use(
+      http.get(eventsUrl, async ({ request }) => {
+        const after = Number(new URL(request.url).searchParams.get("afterSeq"))
+        await new Promise((resolve) => setTimeout(resolve, after === 0 ? 1 : 1000 / (after + 1)))
+        return HttpResponse.json(
+          present.filter((event) => Number(event["seq"]) > after).slice(0, 100),
+        )
+      }),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    const lines = await cli.waitForLines(present.length + 1)
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(
+      lines
+        .filter((line) => line["Type"] === "event")
+        .map((line) => recordSchema.parse(line["Event"])["seq"]),
+    ).toEqual(present.map((event) => event["seq"]))
   })
 
   test("exits with 254 and an error line when the thread does not exist", async () => {

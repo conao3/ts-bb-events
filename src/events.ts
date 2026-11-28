@@ -4,6 +4,7 @@ import { exitServerError, exitSuccess, followChanges } from "./follow.ts"
 import type { OutputRecord } from "./output.ts"
 
 export const eventPageSize = 100
+export const pageConcurrency = 8
 export const initialRetryDelayMs = 500
 export const maxRetryDelayMs = 10_000
 
@@ -94,12 +95,32 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
   })
 
   const drain = async (): Promise<FetchOutcome> => {
+    const pending: { start: number; page: ReturnType<typeof fetchPage> }[] = []
+    let nextStart = lastSeq
+    const request = () => {
+      const start = nextStart
+      pending.push({ start, page: fetchPage({ ...options, signal: controller.signal }, start) })
+      nextStart += eventPageSize
+    }
+    const dropRest = () => {
+      pending.splice(0)
+    }
+    request()
     for (;;) {
-      const page = await fetchPage({ ...options, signal: controller.signal }, lastSeq)
+      const current = pending.shift()
+      if (current === undefined) {
+        return { kind: "ok" }
+      }
+      const page = await current.page
       if (page.kind !== "page") {
+        dropRest()
         return page
       }
+      const full = page.events.length >= eventPageSize
       for (const event of page.events) {
+        if (full && event.seq > current.start + eventPageSize) {
+          break
+        }
         if (event.seq > lastSeq) {
           if (!hiddenEventTypes.has(event.type)) {
             options.write({ Type: "event", Event: event })
@@ -107,8 +128,12 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
           lastSeq = event.seq
         }
       }
-      if (page.events.length < eventPageSize) {
+      if (!full) {
+        dropRest()
         return { kind: "ok" }
+      }
+      while (pending.length < pageConcurrency) {
+        request()
       }
     }
   }
