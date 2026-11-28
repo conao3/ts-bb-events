@@ -70,6 +70,46 @@ export const cliDefinition: CliDefinition = {
         },
       ],
     },
+    {
+      name: "threads",
+      description: "The events of one thread, pushed as they are appended.",
+      subcommands: [
+        {
+          name: "follow-events",
+          description:
+            "Print every event of a thread after --after-seq, then each new event as it is appended, until interrupted. Event lines carry the server's event unchanged under Event. Other changes of the thread (status, interactions, title) are printed as changed lines.",
+          parameters: [
+            {
+              name: "thread-id",
+              kind: "string",
+              description: "Thread to follow (thr_...).",
+              required: true,
+            },
+            {
+              name: "after-seq",
+              kind: "string",
+              description:
+                "Print events after this sequence number (default: 0, the whole thread).",
+              required: false,
+            },
+            {
+              name: "server-url",
+              kind: "string",
+              description:
+                "bb server URL (default: BB_SERVER_URL, then serverUrl in ~/.bb/config.json, then http://127.0.0.1:38886).",
+              required: false,
+            },
+            {
+              name: "reconnect",
+              kind: "boolean",
+              description:
+                "Reconnect after the connection drops (default: --reconnect). Events appended while disconnected are printed after reconnecting. With --no-reconnect the command exits with 254 when the connection closes.",
+              required: false,
+            },
+          ],
+        },
+      ],
+    },
   ],
 }
 

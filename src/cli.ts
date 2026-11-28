@@ -6,9 +6,10 @@ import packageJson from "../package.json" with { type: "json" }
 import { parseArgs, type ParameterValue } from "./args.ts"
 import { cliDefinition } from "./definitions.ts"
 import { errorMessage } from "./errors.ts"
+import { followThreadEvents } from "./events.ts"
 import { followChanges } from "./follow.ts"
 import { renderHelp } from "./help.ts"
-import { formatRecord } from "./output.ts"
+import { formatRecord, type OutputRecord } from "./output.ts"
 import { resolveServerUrl, toWebSocketUrl } from "./server-url.ts"
 import { parseTargets } from "./targets.ts"
 
@@ -23,6 +24,7 @@ export type CliEnvironment = {
   stdout: (text: string) => void
   stderr: (text: string) => void
   createSocket: (url: string) => WebSocket
+  fetch: typeof fetch
   signal: AbortSignal
 }
 
@@ -55,11 +57,6 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
       break
   }
 
-  const targets = parseTargets(asStructures(parsed.parameters["targets"]))
-  if (!targets.ok) {
-    environment.stderr(`${cliDefinition.name}: ${targets.error}\n`)
-    return exitUsageError
-  }
   const serverUrlParameter = parsed.parameters["server-url"]
   const serverUrl = resolveServerUrl({
     parameter: typeof serverUrlParameter === "string" ? serverUrlParameter : undefined,
@@ -73,20 +70,45 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
   }
 
   const { output, debug } = parsed.global
-  return followChanges({
+  const common = {
     serverUrl,
     websocketUrl: websocketUrl.value,
-    targets: targets.value,
     reconnect: parsed.parameters["reconnect"] !== false,
     createSocket: environment.createSocket,
-    write: (record) => environment.stdout(`${formatRecord(record, output)}\n`),
-    log: (message) => {
+    write: (record: OutputRecord) => environment.stdout(`${formatRecord(record, output)}\n`),
+    log: (message: string) => {
       if (debug) {
         environment.stderr(`${cliDefinition.name}: ${message}\n`)
       }
     },
     signal: environment.signal,
-  })
+  }
+
+  if (parsed.command === "threads") {
+    const threadId = parsed.parameters["thread-id"]
+    const afterSeq = parsed.parameters["after-seq"] ?? "0"
+    if (typeof threadId !== "string" || !/^thr_[A-Za-z0-9]+$/u.test(threadId)) {
+      environment.stderr(`${cliDefinition.name}: --thread-id must look like thr_...\n`)
+      return exitUsageError
+    }
+    if (typeof afterSeq !== "string" || !/^\d+$/u.test(afterSeq)) {
+      environment.stderr(`${cliDefinition.name}: --after-seq must be a non-negative integer\n`)
+      return exitUsageError
+    }
+    return followThreadEvents({
+      ...common,
+      threadId,
+      afterSeq: Number(afterSeq),
+      fetch: environment.fetch,
+    })
+  }
+
+  const targets = parseTargets(asStructures(parsed.parameters["targets"]))
+  if (!targets.ok) {
+    environment.stderr(`${cliDefinition.name}: ${targets.error}\n`)
+    return exitUsageError
+  }
+  return followChanges({ ...common, targets: targets.value })
 }
 
 function isMain(): boolean {
@@ -120,6 +142,7 @@ if (isMain()) {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
     createSocket: (url) => new WebSocket(url),
+    fetch: globalThis.fetch,
     signal: controller.signal,
   }).then(
     (code) => process.exit(code),

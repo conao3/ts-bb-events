@@ -1,6 +1,6 @@
 {
   "name": "@conao3/bb-events",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stream bb server change notifications as NDJSON for headless frontends",
   "license": "Apache-2.0",
   "repository": {

@@ -1,4 +1,4 @@
-import { ws } from "msw"
+import { http, HttpResponse, ws } from "msw"
 import * as z from "zod"
 import { describe, expect, test } from "vite-plus/test"
 import { runCli, type CliEnvironment } from "../src/cli.ts"
@@ -39,6 +39,7 @@ function harness(argv: string[]): Harness {
       err += text
     },
     createSocket: (url) => new WebSocket(url),
+    fetch: globalThis.fetch,
     signal: controller.signal,
   }
   const waitForLines = async (count: number) => {
@@ -166,5 +167,153 @@ describe("bb-events changes follow-changes", () => {
     expect(await runCli(help.environment)).toBe(0)
     const version = harness(["--version"])
     expect(await runCli(version.environment)).toBe(0)
+  })
+})
+
+const eventsUrl = `${serverUrl}/api/v1/threads/thr_1/events`
+
+function events(from: number, to: number): Record<string, unknown>[] {
+  const list: Record<string, unknown>[] = []
+  for (let seq = from; seq <= to; seq++) {
+    list.push({
+      id: `evt_${seq}`,
+      seq,
+      type: "item/completed",
+      threadId: "thr_1",
+      data: { item: { type: "agentMessage", text: `m${seq}` } },
+    })
+  }
+  return list
+}
+
+describe("bb-events threads follow-events", () => {
+  test("prints the existing events, then new ones, and drops events-appended-only changes", async () => {
+    const bb = ws.link(socketUrl)
+    const subscriptions: unknown[] = []
+    let total = 2
+    server.use(
+      http.get(eventsUrl, ({ request }) => {
+        const after = Number(new URL(request.url).searchParams.get("afterSeq"))
+        return HttpResponse.json(events(after + 1, total))
+      }),
+      bb.addEventListener("connection", ({ client }) => {
+        client.addEventListener("message", (event) => {
+          subscriptions.push(typeof event.data === "string" ? JSON.parse(event.data) : null)
+          setTimeout(() => {
+            total = 3
+            client.send(
+              JSON.stringify({
+                type: "changed",
+                entity: "thread",
+                id: "thr_1",
+                changes: ["events-appended"],
+              }),
+            )
+            client.send(
+              JSON.stringify({
+                type: "changed",
+                entity: "thread",
+                id: "thr_1",
+                metadata: { hasPendingInteraction: true },
+                changes: ["interactions-changed"],
+              }),
+            )
+          }, 50)
+        })
+      }),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    const lines = await cli.waitForLines(5)
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(subscriptions).toEqual([
+      { type: "subscribe", targets: [{ kind: "thread-detail", threadId: "thr_1" }] },
+    ])
+    expect(lines.map((line) => line["Type"])).toEqual([
+      "connected",
+      "event",
+      "event",
+      "changed",
+      "event",
+    ])
+    expect(
+      lines
+        .filter((line) => line["Type"] === "event")
+        .map((line) => recordSchema.parse(line["Event"])["seq"]),
+    ).toEqual([1, 2, 3])
+    expect(lines[3]).toMatchObject({
+      Changes: ["interactions-changed"],
+      Metadata: { HasPendingInteraction: true },
+    })
+    expect(recordSchema.parse(lines[1]?.["Event"])).toMatchObject({
+      data: { item: { type: "agentMessage" } },
+    })
+  })
+
+  test("pages through more than one page of events after --after-seq", async () => {
+    const bb = ws.link(socketUrl)
+    const requested: number[] = []
+    server.use(
+      http.get(eventsUrl, ({ request }) => {
+        const after = Number(new URL(request.url).searchParams.get("afterSeq"))
+        requested.push(after)
+        return HttpResponse.json(events(after + 1, Math.min(after + 100, 160)))
+      }),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--after-seq",
+      "10",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    const lines = await cli.waitForLines(151)
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(requested).toEqual([10, 110])
+    expect(recordSchema.parse(lines[1]?.["Event"])["seq"]).toBe(11)
+    expect(recordSchema.parse(lines[150]?.["Event"])["seq"]).toBe(160)
+  })
+
+  test("exits with 254 and an error line when the thread does not exist", async () => {
+    const bb = ws.link(socketUrl)
+    server.use(
+      http.get(eventsUrl, () => HttpResponse.json({ code: "thread_not_found" }, { status: 404 })),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    expect(await runCli(cli.environment)).toBe(254)
+    expect(cli.lines().at(-1)).toMatchObject({ Type: "error", Status: 404 })
+  })
+
+  test("rejects a missing or malformed thread id and after-seq", async () => {
+    for (const argv of [
+      ["threads", "follow-events"],
+      ["threads", "follow-events", "--thread-id", "nope"],
+      ["threads", "follow-events", "--thread-id", "thr_1", "--after-seq", "-1"],
+    ]) {
+      const cli = harness(argv)
+      expect(await runCli(cli.environment)).toBe(252)
+    }
   })
 })

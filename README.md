@@ -1,6 +1,6 @@
 # bb-events
 
-`bb-events` streams the change notifications of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
+`bb-events` streams the change notifications and thread events of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
 
 This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb uses internally and does not document, so a bb release can change it. [get-bb/bb#8300](https://github.com/get-bb/bb/issues/8300) proposes the same command for the `bb` CLI itself.
 
@@ -29,6 +29,26 @@ A frontend reacts to the lines like this:
 | `disconnected`                                                    | Nothing; with the default `--reconnect` the command reconnects after `ReconnectDelayMs`          |
 
 The `changed` lines are the server's messages with every key converted to PascalCase, so fields that bb adds later pass through.
+
+### Thread events
+
+`threads follow-events` pushes the content, not only the notification. It prints every event of one thread after `--after-seq` (default 0), then each new event as the agent appends it: message and reasoning deltas, command output, file changes, approvals.
+
+```sh
+bb-events threads follow-events --thread-id thr_abc --after-seq 120
+```
+
+```text
+{"Type":"connected","ServerUrl":"…","Targets":[{"Kind":"thread-detail","ThreadId":"thr_abc"}],"Reconnected":false}
+{"Type":"event","Event":{"id":"evt_…","seq":121,"type":"item/agentMessage/delta","threadId":"thr_abc","scope":{…},"data":{…}}}
+{"Type":"changed","Entity":"thread","Id":"thr_abc","Metadata":{"HasPendingInteraction":true,…},"Changes":["interactions-changed"]}
+```
+
+- `Event` is the server's event as `bb thread log --json` returns it, with its keys unchanged.
+- Other changes of the thread (status, interactions, title) are printed as `changed` lines; `events-appended` itself is not printed, since the events follow.
+- After a reconnect it fetches from the last printed `seq`, so no event is lost or repeated.
+- It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request, one request at a time.
+- A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
 
 ### Targets
 
