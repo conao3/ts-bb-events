@@ -1,3 +1,25 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="bb-events: streams a bb server's change notifications as NDJSON, one JSON object per line" width="880">
+</p>
+
+<p align="center"><strong>Stream bb server changes as NDJSON for headless frontends</strong></p>
+
+<p align="center">
+  <a href="https://github.com/conao3/ts-bb-events/actions/workflows/ci.yml"><img src="https://github.com/conao3/ts-bb-events/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/ts-bb-events" alt="License: Apache-2.0"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node-%3E%3D26.12.0-blue" alt="Node >=26.12.0"></a>
+  <a href="https://github.com/conao3/ts-bb-events/stargazers"><img src="https://img.shields.io/github/stars/conao3/ts-bb-events?style=flat" alt="GitHub stars"></a>
+</p>
+
+<p align="center">
+  <a href="#usage">Usage</a> |
+  <a href="#thread-events">Thread events</a> |
+  <a href="#approvals">Approvals</a> |
+  <a href="#targets">Targets</a> |
+  <a href="#options-and-exit-codes">Options and exit codes</a> |
+  <a href="#development">Development</a>
+</p>
+
 # bb-events
 
 `bb-events` streams the change notifications and thread events of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
