@@ -317,3 +317,77 @@ describe("bb-events threads follow-events", () => {
     }
   })
 })
+
+describe("bb-events threads follow-events recovery", () => {
+  test("retries a failed or broken fetch without waiting for another notification", async () => {
+    const bb = ws.link(socketUrl)
+    let calls = 0
+    server.use(
+      http.get(eventsUrl, () => {
+        calls++
+        if (calls === 1) {
+          return new HttpResponse("upstream down", { status: 502 })
+        }
+        if (calls === 2) {
+          return new HttpResponse("{not json", {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }
+        return HttpResponse.json(events(1, 2))
+      }),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    const lines = await cli.waitForLines(3)
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(calls).toBe(3)
+    expect(lines.map((line) => line["Type"])).toEqual(["connected", "event", "event"])
+  }, 10_000)
+
+  test("does not print provider.env-resolved, whose data holds environment values", async () => {
+    const bb = ws.link(socketUrl)
+    server.use(
+      http.get(eventsUrl, () =>
+        HttpResponse.json([
+          {
+            id: "evt_1",
+            seq: 1,
+            type: "provider.env-resolved",
+            threadId: "thr_1",
+            data: { env: { TOKEN: "secret" } },
+          },
+          { id: "evt_2", seq: 2, type: "turn/started", threadId: "thr_1", data: {} },
+        ]),
+      ),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    const lines = await cli.waitForLines(2)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(JSON.stringify(cli.lines())).not.toContain("secret")
+    expect(lines.map((line) => recordSchema.parse(line["Event"] ?? {})["type"])).toEqual([
+      undefined,
+      "turn/started",
+    ])
+  })
+})

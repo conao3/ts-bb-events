@@ -48,6 +48,8 @@ bb-events threads follow-events --thread-id thr_abc --after-seq 120
 - Other changes of the thread (status, interactions, title) are printed as `changed` lines; `events-appended` itself is not printed, since the events follow.
 - After a reconnect it fetches from the last printed `seq`, so no event is lost or repeated.
 - It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request, one request at a time.
+- A failed fetch is retried after 0.5 s, doubling up to 10 s, without waiting for another notification.
+- `provider.env-resolved` events are not printed, since their data holds environment variable values.
 - A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
 
 ### Targets

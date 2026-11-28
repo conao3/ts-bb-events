@@ -4,6 +4,11 @@ import { exitServerError, exitSuccess, followChanges } from "./follow.ts"
 import type { OutputRecord } from "./output.ts"
 
 export const eventPageSize = 100
+export const initialRetryDelayMs = 500
+export const maxRetryDelayMs = 10_000
+
+// Events whose data holds secrets, such as the provider environment variables.
+export const hiddenEventTypes: ReadonlySet<string> = new Set(["provider.env-resolved"])
 
 const eventSchema = z.looseObject({ seq: z.number().int().nonnegative(), type: z.string() })
 const eventPageSchema = z.array(eventSchema)
@@ -58,7 +63,13 @@ async function fetchPage(
   if (!response.ok) {
     return { kind: "retry", message: `HTTP ${response.status}` }
   }
-  const parsed = eventPageSchema.safeParse(await response.json())
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch (error) {
+    return { kind: "retry", message: `invalid JSON: ${errorMessage(error)}` }
+  }
+  const parsed = eventPageSchema.safeParse(body)
   if (!parsed.success) {
     return { kind: "retry", message: z.prettifyError(parsed.error) }
   }
@@ -73,7 +84,14 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
   let lastSeq = options.afterSeq
   let fetching = false
   let fetchAgain = false
+  let retryDelayMs = initialRetryDelayMs
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
   let exitCode = exitSuccess
+  controller.signal.addEventListener("abort", () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer)
+    }
+  })
 
   const drain = async (): Promise<FetchOutcome> => {
     for (;;) {
@@ -83,7 +101,9 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
       }
       for (const event of page.events) {
         if (event.seq > lastSeq) {
-          options.write({ Type: "event", Event: event })
+          if (!hiddenEventTypes.has(event.type)) {
+            options.write({ Type: "event", Event: event })
+          }
           lastSeq = event.seq
         }
       }
@@ -112,9 +132,17 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
           controller.abort()
           return
         case "retry":
-          options.log(`fetching events failed: ${outcome.message}`)
-          break
+          options.log(`fetching events failed: ${outcome.message}; retrying in ${retryDelayMs} ms`)
+          if (retryTimer === null) {
+            retryTimer = setTimeout(() => {
+              retryTimer = null
+              fetchEvents()
+            }, retryDelayMs)
+            retryDelayMs = Math.min(retryDelayMs * 2, maxRetryDelayMs)
+          }
+          return
         case "ok":
+          retryDelayMs = initialRetryDelayMs
           break
       }
       if (fetchAgain) {
