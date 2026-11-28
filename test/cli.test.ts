@@ -391,3 +391,137 @@ describe("bb-events threads follow-events recovery", () => {
     ])
   })
 })
+
+describe("bb-events interactions resolve-interaction", () => {
+  const interactionUrl = `${serverUrl}/api/v1/threads/thr_1/interactions/pint_1`
+  const commandApproval = {
+    id: "pint_1",
+    status: "pending",
+    payload: {
+      kind: "approval",
+      subject: {
+        kind: "command",
+        itemId: "i1",
+        command: "curl -sI https://example.test",
+        sessionGrant: { network: { enabled: true }, fileSystem: null },
+      },
+      availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    },
+  }
+
+  test("allows a command for the session with its session grant, as the GUI does", async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(interactionUrl, () => HttpResponse.json(commandApproval)),
+      http.post(`${interactionUrl}/resolve`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ ...commandApproval, status: "resolving" })
+      }),
+    )
+    const cli = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "allow_for_session",
+      "--server-url",
+      serverUrl,
+    ])
+    expect(await runCli(cli.environment)).toBe(0)
+    expect(bodies).toEqual([
+      {
+        decision: "allow_for_session",
+        grantedPermissions: { network: { enabled: true }, fileSystem: null },
+      },
+    ])
+    expect(cli.lines()).toEqual([
+      { Id: "pint_1", ThreadId: "thr_1", Status: "resolving", Decision: "allow_for_session" },
+    ])
+  })
+
+  test("sends a bare deny and grants nothing for allow_once on a command", async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(interactionUrl, () => HttpResponse.json(commandApproval)),
+      http.post(`${interactionUrl}/resolve`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ ...commandApproval, status: "resolving" })
+      }),
+    )
+    for (const decision of ["deny", "allow_once"]) {
+      const cli = harness([
+        "interactions",
+        "resolve-interaction",
+        "--thread-id",
+        "thr_1",
+        "--interaction-id",
+        "pint_1",
+        "--decision",
+        decision,
+        "--server-url",
+        serverUrl,
+      ])
+      expect(await runCli(cli.environment)).toBe(0)
+    }
+    expect(bodies).toEqual([
+      { decision: "deny" },
+      { decision: "allow_once", grantedPermissions: null },
+    ])
+  })
+
+  test("refuses a decision the approval does not offer, and questions", async () => {
+    server.use(
+      http.get(interactionUrl, () =>
+        HttpResponse.json({
+          ...commandApproval,
+          payload: { ...commandApproval.payload, availableDecisions: ["allow_once", "deny"] },
+        }),
+      ),
+    )
+    const cli = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "allow_for_session",
+      "--server-url",
+      serverUrl,
+    ])
+    expect(await runCli(cli.environment)).toBe(252)
+    server.use(
+      http.get(interactionUrl, () =>
+        HttpResponse.json({ id: "pint_1", status: "pending", payload: { kind: "user_question" } }),
+      ),
+    )
+    const question = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "deny",
+      "--server-url",
+      serverUrl,
+    ])
+    expect(await runCli(question.environment)).toBe(252)
+    const bad = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "maybe",
+    ])
+    expect(await runCli(bad.environment)).toBe(252)
+  })
+})

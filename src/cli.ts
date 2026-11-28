@@ -7,7 +7,8 @@ import { parseArgs, type ParameterValue } from "./args.ts"
 import { cliDefinition } from "./definitions.ts"
 import { errorMessage } from "./errors.ts"
 import { followThreadEvents } from "./events.ts"
-import { followChanges } from "./follow.ts"
+import { isDecision, resolveInteraction } from "./interactions.ts"
+import { exitServerError, followChanges } from "./follow.ts"
 import { renderHelp } from "./help.ts"
 import { formatRecord, type OutputRecord } from "./output.ts"
 import { resolveServerUrl, toWebSocketUrl } from "./server-url.ts"
@@ -70,6 +71,39 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
   }
 
   const { output, debug } = parsed.global
+  if (parsed.command === "interactions") {
+    const threadId = parsed.parameters["thread-id"]
+    const interactionId = parsed.parameters["interaction-id"]
+    const decision = parsed.parameters["decision"]
+    if (typeof threadId !== "string" || !/^thr_[A-Za-z0-9]+$/u.test(threadId)) {
+      environment.stderr(`${cliDefinition.name}: --thread-id must look like thr_...\n`)
+      return exitUsageError
+    }
+    if (typeof interactionId !== "string" || !/^pint_[A-Za-z0-9]+$/u.test(interactionId)) {
+      environment.stderr(`${cliDefinition.name}: --interaction-id must look like pint_...\n`)
+      return exitUsageError
+    }
+    if (!isDecision(decision)) {
+      environment.stderr(
+        `${cliDefinition.name}: --decision must be allow_once, allow_for_session or deny\n`,
+      )
+      return exitUsageError
+    }
+    const result = await resolveInteraction({
+      serverUrl,
+      threadId,
+      interactionId,
+      decision,
+      fetch: environment.fetch,
+    })
+    if (!result.ok) {
+      environment.stderr(`${cliDefinition.name}: ${result.message}\n`)
+      return result.usage ? exitUsageError : exitServerError
+    }
+    environment.stdout(`${formatRecord(result.record, output)}\n`)
+    return 0
+  }
+
   const common = {
     serverUrl,
     websocketUrl: websocketUrl.value,

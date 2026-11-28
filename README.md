@@ -52,6 +52,20 @@ bb-events threads follow-events --thread-id thr_abc --after-seq 120
 - `provider.env-resolved` events are not printed, since their data holds environment variable values.
 - A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
 
+### Approvals
+
+`interactions resolve-interaction` answers a pending approval with `allow_once`, `allow_for_session` or `deny`. It sends the same resolution as the bb GUI: `allow_for_session` grants the approval's session grant, and a permission request grants the requested permissions. The `bb` CLI covers `allow_once` (`approve`) and `deny`, but has no `allow_for_session` for command and file-change approvals.
+
+```sh
+bb-events interactions resolve-interaction --thread-id thr_abc --interaction-id pint_xyz --decision allow_for_session
+```
+
+```text
+{"Id":"pint_xyz","ThreadId":"thr_abc","Status":"resolving","Decision":"allow_for_session"}
+```
+
+A decision the approval does not offer, and interactions that are not approvals (questions), exit with 252.
+
 ### Targets
 
 `--targets` takes shorthand structures separated by spaces (default `Kind=thread-list`):

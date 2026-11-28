@@ -71,6 +71,44 @@ export const cliDefinition: CliDefinition = {
       ],
     },
     {
+      name: "interactions",
+      description: "Pending approvals of a thread.",
+      subcommands: [
+        {
+          name: "resolve-interaction",
+          description:
+            "Answer a pending approval with allow_once, allow_for_session or deny, granting the same permissions as the bb GUI. The bb CLI has no allow_for_session for command and file-change approvals.",
+          parameters: [
+            {
+              name: "thread-id",
+              kind: "string",
+              description: "Thread of the interaction (thr_...).",
+              required: true,
+            },
+            {
+              name: "interaction-id",
+              kind: "string",
+              description: "Pending interaction (pint_...).",
+              required: true,
+            },
+            {
+              name: "decision",
+              kind: "string",
+              description: "allow_once, allow_for_session or deny.",
+              required: true,
+            },
+            {
+              name: "server-url",
+              kind: "string",
+              description:
+                "bb server URL (default: BB_SERVER_URL, then serverUrl in ~/.bb/config.json, then http://127.0.0.1:38886).",
+              required: false,
+            },
+          ],
+        },
+      ],
+    },
+    {
       name: "threads",
       description: "The events of one thread, pushed as they are appended.",
       subcommands: [
