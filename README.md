@@ -1,0 +1,79 @@
+# bb-events
+
+`bb-events` streams the change notifications of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
+
+This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb uses internally and does not document, so a bb release can change it. [get-bb/bb#8300](https://github.com/get-bb/bb/issues/8300) proposes the same command for the `bb` CLI itself.
+
+Targets Linux and macOS with Node 26; tested on Linux.
+
+## Usage
+
+```sh
+nix run github:conao3/ts-bb-events -- changes follow-changes
+```
+
+```text
+{"Type":"connected","ServerUrl":"http://127.0.0.1:38886","Targets":[{"Kind":"thread-list"}],"Reconnected":false}
+{"Type":"changed","Entity":"thread","Id":"thr_…","Metadata":{"EventTypes":["item/started"],"TimelineSequence":28},"Changes":["events-appended"]}
+{"Type":"changed","Entity":"thread","Id":"thr_…","Metadata":{"HasPendingInteraction":true,"ProjectId":"proj_…"},"Changes":["interactions-changed"]}
+```
+
+A frontend reacts to the lines like this:
+
+| Line                                                              | What to do                                                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `connected` with `Reconnected: true`                              | Fetch the state again; notifications may have been missed while disconnected                     |
+| `changed`, `Changes` has `events-appended`                        | `bb thread log <Id> --json --after-seq <last seq>`                                               |
+| `changed`, `Changes` has `interactions-changed`                   | `bb thread interactions list <Id> --json` (`HasPendingInteraction` tells whether one is waiting) |
+| `changed`, other `Changes` (`status-changed`, `title-changed`, …) | `bb thread show <Id> --json`                                                                     |
+| `disconnected`                                                    | Nothing; with the default `--reconnect` the command reconnects after `ReconnectDelayMs`          |
+
+The `changed` lines are the server's messages with every key converted to PascalCase, so fields that bb adds later pass through.
+
+### Targets
+
+`--targets` takes shorthand structures separated by spaces (default `Kind=thread-list`):
+
+```sh
+bb-events changes follow-changes --targets Kind=thread-list Kind=thread-detail,ThreadId=thr_abc
+```
+
+| Kind                                                       | Notifications                                                                      |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `thread-list`                                              | Every thread; `events-appended` is batched to about one line per second per thread |
+| `thread-detail` (`ThreadId`)                               | One thread; every `events-appended` as it happens                                  |
+| `project-list`, `project-detail` (`ProjectId`)             | Projects                                                                           |
+| `environment-list`, `environment-detail` (`EnvironmentId`) | Environments                                                                       |
+| `host-list`, `host-detail` (`HostId`)                      | Machines                                                                           |
+| `system`                                                   | Server-wide changes (plugins, settings)                                            |
+
+A structure can also be JSON or `file://<path>`.
+
+### Server
+
+The server URL comes from the first of `--server-url`, `BB_SERVER_URL`, `serverUrl` in `~/.bb/config.json` (the file the `bb` CLI writes), and `http://127.0.0.1:38886`.
+
+### Options and exit codes
+
+`bb-events help`, `bb-events changes help` and `bb-events changes follow-changes help` print the parameters. Global options: `--output json|text|table` (default `json`; `text` and `table` print tab-separated `Type`, `Entity`, `Id`, `Changes` and the rest as JSON), `--debug` (connection log on stderr), `--version`.
+
+| Exit code | Meaning                                                |
+| --------- | ------------------------------------------------------ |
+| 0         | Interrupted (SIGINT, SIGTERM, SIGHUP) or stdout closed |
+| 252       | Invalid command or parameter                           |
+| 254       | The connection closed and `--no-reconnect` was given   |
+| 255       | Any other failure                                      |
+
+## Development
+
+```sh
+nix develop
+vp install
+vp run check   # format, lint, type check, tests
+node src/cli.ts changes follow-changes --debug
+nix build      # the packaged command in ./result/bin/bb-events
+```
+
+## License
+
+Apache-2.0

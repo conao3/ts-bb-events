@@ -1,0 +1,88 @@
+export type ParameterKind = "string" | "boolean" | "structure-list"
+
+export type ParameterDefinition = {
+  name: string
+  kind: ParameterKind
+  description: string
+  required: boolean
+}
+
+export type SubcommandDefinition = {
+  name: string
+  description: string
+  parameters: readonly ParameterDefinition[]
+}
+
+export type CommandDefinition = {
+  name: string
+  description: string
+  subcommands: readonly SubcommandDefinition[]
+}
+
+export type CliDefinition = {
+  name: string
+  description: string
+  commands: readonly CommandDefinition[]
+}
+
+export const globalOptionsHelp: readonly string[] = [
+  "--output json|text|table  Output format of each line (default: json)",
+  "--debug                   Log connection details to stderr",
+  "--version                 Print the version and exit",
+]
+
+export const cliDefinition: CliDefinition = {
+  name: "bb-events",
+  description:
+    "Stream bb server change notifications as NDJSON, so that any frontend can follow bb without polling.",
+  commands: [
+    {
+      name: "changes",
+      description: "Change notifications that the bb server pushes on its realtime socket.",
+      subcommands: [
+        {
+          name: "follow-changes",
+          description:
+            "Subscribe to the targets and print one line per notification until interrupted. A connected line with Reconnected true means the client should fetch its state again.",
+          parameters: [
+            {
+              name: "targets",
+              kind: "structure-list",
+              description:
+                "Subscription targets in shorthand, separated by spaces (default: Kind=thread-list). Kinds: thread-list, thread-detail (ThreadId), project-list, project-detail (ProjectId), environment-list, environment-detail (EnvironmentId), host-list, host-detail (HostId), system.",
+              required: false,
+            },
+            {
+              name: "server-url",
+              kind: "string",
+              description:
+                "bb server URL (default: BB_SERVER_URL, then serverUrl in ~/.bb/config.json, then http://127.0.0.1:38886).",
+              required: false,
+            },
+            {
+              name: "reconnect",
+              kind: "boolean",
+              description:
+                "Reconnect after the connection drops (default: --reconnect). With --no-reconnect the command exits with 254 when the connection closes.",
+              required: false,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
+
+export function findCommand(
+  definition: CliDefinition,
+  name: string,
+): CommandDefinition | undefined {
+  return definition.commands.find((command) => command.name === name)
+}
+
+export function findSubcommand(
+  command: CommandDefinition,
+  name: string,
+): SubcommandDefinition | undefined {
+  return command.subcommands.find((subcommand) => subcommand.name === name)
+}

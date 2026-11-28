@@ -1,0 +1,16 @@
+allowBuilds:
+  "@parcel/watcher": false
+  msw: false
+  unrs-resolver: false
+
+runtimeOnFail: ignore
+pmOnFail: ignore
+
+supportedArchitectures:
+  os:
+    - current
+  cpu:
+    - current
+  libc:
+    - current
+    - musl
