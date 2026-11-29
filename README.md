@@ -24,7 +24,7 @@
 
 `bb-events` streams the change notifications and thread events of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
 
-This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb uses internally and does not document, so a bb release can change it. [get-bb/bb#8300](https://github.com/get-bb/bb/issues/8300) proposes the same command for the `bb` CLI itself.
+This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb uses internally and does not document, so a bb release can change it. [get-bb/bb#8300](https://github.com/get-bb/bb/issues/8300) proposes the change notifications as a command of the `bb` CLI itself.
 
 Targets Linux and macOS with Node 26; tested on Linux.
 
