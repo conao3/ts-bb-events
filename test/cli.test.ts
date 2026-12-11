@@ -338,6 +338,30 @@ describe("bb-events threads follow-events", () => {
     expect(cli.lines().at(-1)).toMatchObject({ Type: "error", Status: 404 })
   })
 
+  test("exits with 254 when the 404 body cannot be read", async () => {
+    const bb = ws.link(socketUrl)
+    server.use(bb.addEventListener("connection", () => {}))
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      serverUrl,
+    ])
+    cli.environment.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("connection reset"))
+          },
+        }),
+        { status: 404 },
+      )
+    expect(await runCli(cli.environment)).toBe(254)
+    expect(cli.lines().at(-1)).toMatchObject({ Type: "error", Status: 404, Message: "HTTP 404" })
+  })
+
   test("rejects a missing or malformed thread id and after-seq", async () => {
     for (const argv of [
       ["threads", "follow-events"],
@@ -555,5 +579,36 @@ describe("bb-events interactions resolve-interaction", () => {
       "maybe",
     ])
     expect(await runCli(bad.environment)).toBe(252)
+  })
+
+  test("resolve-interaction exits 0 when interrupted during the request", async () => {
+    let requestReceived: (() => void) | undefined
+    const received = new Promise<void>((resolve) => {
+      requestReceived = resolve
+    })
+    server.use(
+      http.get(interactionUrl, () => {
+        requestReceived?.()
+        return new Promise<Response>(() => {})
+      }),
+    )
+    const cli = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "deny",
+      "--server-url",
+      serverUrl,
+    ])
+    const exit = runCli(cli.environment)
+    await received
+    cli.controller.abort()
+    expect(await exit).toBe(0)
+    expect(cli.lines()).toEqual([])
+    expect(cli.stderr()).toBe("")
   })
 })

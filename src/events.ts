@@ -59,7 +59,13 @@ async function fetchPage(
     return { kind: "retry", message: errorMessage(error) }
   }
   if (response.status === 404 || response.status === 400) {
-    return { kind: "fatal", status: response.status, message: await response.text() }
+    let message: string
+    try {
+      message = await response.text()
+    } catch {
+      message = `HTTP ${response.status}`
+    }
+    return { kind: "fatal", status: response.status, message }
   }
   if (!response.ok) {
     return { kind: "retry", message: `HTTP ${response.status}` }
@@ -145,35 +151,39 @@ export function followThreadEvents(options: FollowEventsOptions): Promise<number
     }
     fetching = true
     fetchAgain = false
-    void drain().then((outcome) => {
-      fetching = false
-      if (controller.signal.aborted) {
-        return
-      }
-      switch (outcome.kind) {
-        case "fatal":
-          options.write({ Type: "error", Status: outcome.status, Message: outcome.message })
-          exitCode = exitServerError
-          controller.abort()
+    void drain()
+      .catch((error: unknown): FetchOutcome => ({ kind: "retry", message: errorMessage(error) }))
+      .then((outcome) => {
+        fetching = false
+        if (controller.signal.aborted) {
           return
-        case "retry":
-          options.log(`fetching events failed: ${outcome.message}; retrying in ${retryDelayMs} ms`)
-          if (retryTimer === null) {
-            retryTimer = setTimeout(() => {
-              retryTimer = null
-              fetchEvents()
-            }, retryDelayMs)
-            retryDelayMs = Math.min(retryDelayMs * 2, maxRetryDelayMs)
-          }
-          return
-        case "ok":
-          retryDelayMs = initialRetryDelayMs
-          break
-      }
-      if (fetchAgain) {
-        fetchEvents()
-      }
-    })
+        }
+        switch (outcome.kind) {
+          case "fatal":
+            options.write({ Type: "error", Status: outcome.status, Message: outcome.message })
+            exitCode = exitServerError
+            controller.abort()
+            return
+          case "retry":
+            options.log(
+              `fetching events failed: ${outcome.message}; retrying in ${retryDelayMs} ms`,
+            )
+            if (retryTimer === null) {
+              retryTimer = setTimeout(() => {
+                retryTimer = null
+                fetchEvents()
+              }, retryDelayMs)
+              retryDelayMs = Math.min(retryDelayMs * 2, maxRetryDelayMs)
+            }
+            return
+          case "ok":
+            retryDelayMs = initialRetryDelayMs
+            break
+        }
+        if (fetchAgain) {
+          fetchEvents()
+        }
+      })
   }
 
   const write = (record: OutputRecord) => {

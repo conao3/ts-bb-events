@@ -95,8 +95,12 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
       interactionId,
       decision,
       fetch: environment.fetch,
+      signal: environment.signal,
     })
     if (!result.ok) {
+      if (result.aborted) {
+        return 0
+      }
       environment.stderr(`${cliDefinition.name}: ${result.message}\n`)
       return result.usage ? exitUsageError : exitServerError
     }

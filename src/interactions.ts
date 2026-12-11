@@ -74,11 +74,13 @@ export type ResolveOptions = {
   interactionId: string
   decision: Decision
   fetch: typeof fetch
+  signal: AbortSignal
 }
 
 export type ResolveResult =
   | { ok: true; record: OutputRecord }
-  | { ok: false; usage: boolean; message: string }
+  | { ok: false; aborted: true }
+  | { ok: false; aborted?: false; usage: boolean; message: string }
 
 function interactionUrl(
   serverUrl: string,
@@ -108,6 +110,7 @@ export async function resolveInteraction(options: ResolveOptions): Promise<Resol
   try {
     const response = await options.fetch(
       interactionUrl(options.serverUrl, options.threadId, options.interactionId, ""),
+      { signal: options.signal },
     )
     if (!response.ok) {
       return {
@@ -122,6 +125,9 @@ export async function resolveInteraction(options: ResolveOptions): Promise<Resol
     }
     interaction = parsed.data
   } catch (error) {
+    if (options.signal.aborted) {
+      return { ok: false, aborted: true }
+    }
     return { ok: false, usage: false, message: errorMessage(error) }
   }
   if (interaction.payload.kind !== "approval") {
@@ -146,6 +152,7 @@ export async function resolveInteraction(options: ResolveOptions): Promise<Resol
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(buildResolution(interaction, options.decision)),
+        signal: options.signal,
       },
     )
     const body = await readJson(response)
@@ -167,6 +174,9 @@ export async function resolveInteraction(options: ResolveOptions): Promise<Resol
       },
     }
   } catch (error) {
+    if (options.signal.aborted) {
+      return { ok: false, aborted: true }
+    }
     return { ok: false, usage: false, message: errorMessage(error) }
   }
 }
