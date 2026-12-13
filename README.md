@@ -69,7 +69,7 @@ bb-events threads follow-events --thread-id thr_abc --after-seq 120
 - `Event` is the server's event as `bb thread log --json` returns it, with its keys unchanged.
 - Other changes of the thread (status, interactions, title) are printed as `changed` lines; `events-appended` itself is not printed, since the events follow.
 - After a reconnect it fetches from the last printed `seq`, so no event is lost or repeated.
-- It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request, one request at a time.
+- It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request; after a full page, up to 8 following pages are fetched in parallel and printed in `seq` order.
 - A failed fetch is retried after 0.5 s, doubling up to 10 s, without waiting for another notification.
 - `provider.env-resolved` events are not printed, since their data holds environment variable values.
 - A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
@@ -115,12 +115,12 @@ The server URL comes from the first of `--server-url`, `BB_SERVER_URL`, `serverU
 
 `bb-events help`, `bb-events changes help` and `bb-events changes follow-changes help` print the parameters. Global options: `--output json|text|table` (default `json`; `text` and `table` print tab-separated `Type`, `Entity`, `Id`, `Changes` and the rest as JSON), `--debug` (connection log on stderr), `--version`.
 
-| Exit code | Meaning                                                |
-| --------- | ------------------------------------------------------ |
-| 0         | Interrupted (SIGINT, SIGTERM, SIGHUP) or stdout closed |
-| 252       | Invalid command or parameter                           |
-| 254       | The connection closed and `--no-reconnect` was given   |
-| 255       | Any other failure                                      |
+| Exit code | Meaning                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0         | Interrupted (SIGINT, SIGTERM, SIGHUP) or stdout closed                                                                                                    |
+| 252       | Invalid command or parameter                                                                                                                              |
+| 254       | Server refused the request (missing thread, 400 or 404 on the events route), `resolve-interaction` failed, or the connection closed with `--no-reconnect` |
+| 255       | Any other failure                                                                                                                                         |
 
 ## Development
 
