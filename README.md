@@ -22,7 +22,7 @@
 
 # bb-events
 
-`bb-events` streams the change notifications and thread events of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line) until it is interrupted. It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
+`bb-events` streams the change notifications and thread events of a [bb](https://github.com/get-bb/bb) server as NDJSON (one JSON object per line). It turns bb into a headless component: an editor, a script, or any other frontend starts one long-lived process, reads its stdout the way an LSP client reads notifications, and fetches details with the `bb` CLI.
 
 This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb uses internally and does not document, so a bb release can change it. [get-bb/bb#8300](https://github.com/get-bb/bb/issues/8300) proposes the change notifications as a command of the `bb` CLI itself.
 
@@ -68,8 +68,8 @@ bb-events threads follow-events --thread-id thr_abc --after-seq 120
 
 - `Event` is the server's event as `bb thread log --json` returns it, with its keys unchanged.
 - Other changes of the thread (status, interactions, title) are printed as `changed` lines; `events-appended` itself is not printed, since the events follow.
-- After a reconnect it fetches from the last printed `seq`, so no event is lost or repeated.
-- It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request; after a full page, up to 8 following pages are fetched in parallel and printed in `seq` order.
+- After a reconnect it fetches from the last processed `seq`, recovering missed events without reprinting already processed sequences.
+- It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request. Dense sequences are fetched up to 8 pages at a time and printed in `seq` order. If a gap makes a prefetched cursor unusable, it resumes from the last confirmed sequence.
 - A failed fetch is retried after 0.5 s, doubling up to 10 s, without waiting for another notification.
 - `provider.env-resolved` events are not printed, since their data holds environment variable values.
 - A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
@@ -114,6 +114,10 @@ The server URL comes from the first of `--server-url`, `BB_SERVER_URL`, `serverU
 ### Options and exit codes
 
 `bb-events help`, `bb-events changes help` and `bb-events changes follow-changes help` print the parameters. Global options: `--output json|text|table` (default `json`; `text` and `table` print tab-separated `Type`, `Entity`, `Id`, `Changes` and the rest as JSON), `--debug` (connection log on stderr), `--version`.
+
+Both follow commands accept `--max-events N` to exit with 0 after writing a fixed number of records. `changes follow-changes` counts server notifications, and `threads follow-events` counts only printed thread events. Connection status lines and pongs never count.
+
+The WebSocket has 30 seconds to open. Once open, the CLI sends a ping every 30 seconds, allowing 10 seconds for the pong. An unresponsive socket emits `disconnected` and follows the normal reconnect policy. The CLI waits for stdout writes; if the WebSocket stream backs up beyond its queue limit, it reports an error and exits rather than silently dropping notifications.
 
 | Exit code | Meaning                                                                                                                                                   |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -66,6 +66,13 @@ export const cliDefinition: CliDefinition = {
                 "Reconnect after the connection drops (default: --reconnect). With --no-reconnect the command exits with 254 when the connection closes.",
               required: false,
             },
+            {
+              name: "max-events",
+              kind: "string",
+              description:
+                "Exit successfully after this many server notifications (not connection status lines).",
+              required: false,
+            },
           ],
         },
       ],
@@ -142,6 +149,13 @@ export const cliDefinition: CliDefinition = {
               kind: "boolean",
               description:
                 "Reconnect after the connection drops (default: --reconnect). Events appended while disconnected are printed after reconnecting. With --no-reconnect the command exits with 254 when the connection closes.",
+              required: false,
+            },
+            {
+              name: "max-events",
+              kind: "string",
+              description:
+                "Exit successfully after printing this many thread events (not change or connection status lines).",
               required: false,
             },
           ],

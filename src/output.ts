@@ -1,6 +1,39 @@
 import type { OutputFormat } from "./args.ts"
 
 export type OutputRecord = Record<string, unknown>
+export type RecordWriter = (record: OutputRecord) => Promise<void>
+
+export const maxQueuedRecords = 256
+
+export function createRecordWriter(
+  format: OutputFormat,
+  stdout: (text: string) => void | Promise<void>,
+  signal: AbortSignal,
+): RecordWriter {
+  let tail = Promise.resolve()
+  let pending = 0
+  let failed = false
+  return (record) => {
+    if (pending >= maxQueuedRecords) {
+      failed = true
+      return Promise.reject(new Error("stdout is too slow to keep up with the event stream"))
+    }
+    pending++
+    const written = tail.then(async () => {
+      if (!failed && !signal.aborted) {
+        await stdout(`${formatRecord(record, format)}\n`)
+      }
+    })
+    tail = written
+      .catch(() => {
+        failed = true
+      })
+      .finally(() => {
+        pending--
+      })
+    return written
+  }
+}
 
 function pascalCaseKey(key: string): string {
   return key.length === 0 ? key : key[0]!.toUpperCase() + key.slice(1)

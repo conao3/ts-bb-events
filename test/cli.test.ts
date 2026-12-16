@@ -1,60 +1,16 @@
 import { http, HttpResponse, ws } from "msw"
-import * as z from "zod"
 import { describe, expect, test } from "vite-plus/test"
-import { runCli, type CliEnvironment } from "../src/cli.ts"
+import { runCli } from "../src/cli.ts"
+import {
+  events,
+  eventsUrl,
+  followArgs,
+  harness,
+  recordSchema,
+  serverUrl,
+  socketUrl,
+} from "./cli-harness.ts"
 import { server } from "./msw.ts"
-
-const serverUrl = "http://bb.example.test"
-const socketUrl = "ws://bb.example.test/ws"
-const recordSchema = z.record(z.string(), z.unknown())
-
-type Harness = {
-  environment: CliEnvironment
-  lines: () => Record<string, unknown>[]
-  stderr: () => string
-  controller: AbortController
-  waitForLines: (count: number) => Promise<Record<string, unknown>[]>
-}
-
-function harness(argv: string[]): Harness {
-  let out = ""
-  let err = ""
-  const controller = new AbortController()
-  const lines = () =>
-    out
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line) => recordSchema.parse(JSON.parse(line)))
-  const environment: CliEnvironment = {
-    argv,
-    env: {},
-    homeDir: "/nonexistent",
-    readFile: () => {
-      throw new Error("no file")
-    },
-    stdout: (text) => {
-      out += text
-    },
-    stderr: (text) => {
-      err += text
-    },
-    createSocket: (url) => new WebSocket(url),
-    fetch: globalThis.fetch,
-    signal: controller.signal,
-  }
-  const waitForLines = async (count: number) => {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if (lines().length >= count) {
-        return lines()
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    throw new Error(`expected ${count} lines, got ${JSON.stringify(lines())}`)
-  }
-  return { environment, lines, stderr: () => err, controller, waitForLines }
-}
-
-const followArgs = ["changes", "follow-changes", "--server-url", serverUrl]
 
 describe("bb-events changes follow-changes", () => {
   test("subscribes, prints connected and changed lines, and drops pong", async () => {
@@ -170,22 +126,6 @@ describe("bb-events changes follow-changes", () => {
   })
 })
 
-const eventsUrl = `${serverUrl}/api/v1/threads/thr_1/events`
-
-function events(from: number, to: number): Record<string, unknown>[] {
-  const list: Record<string, unknown>[] = []
-  for (let seq = from; seq <= to; seq++) {
-    list.push({
-      id: `evt_${seq}`,
-      seq,
-      type: "item/completed",
-      threadId: "thr_1",
-      data: { item: { type: "agentMessage", text: `m${seq}` } },
-    })
-  }
-  return list
-}
-
 describe("bb-events threads follow-events", () => {
   test("prints the existing events, then new ones, and drops events-appended-only changes", async () => {
     const bb = ws.link(socketUrl)
@@ -215,7 +155,7 @@ describe("bb-events threads follow-events", () => {
                 entity: "thread",
                 id: "thr_1",
                 metadata: { hasPendingInteraction: true },
-                changes: ["interactions-changed"],
+                changes: ["events-appended", "interactions-changed"],
               }),
             )
           }, 50)
@@ -371,80 +311,6 @@ describe("bb-events threads follow-events", () => {
       const cli = harness(argv)
       expect(await runCli(cli.environment)).toBe(252)
     }
-  })
-})
-
-describe("bb-events threads follow-events recovery", () => {
-  test("retries a failed or broken fetch without waiting for another notification", async () => {
-    const bb = ws.link(socketUrl)
-    let calls = 0
-    server.use(
-      http.get(eventsUrl, () => {
-        calls++
-        if (calls === 1) {
-          return new HttpResponse("upstream down", { status: 502 })
-        }
-        if (calls === 2) {
-          return new HttpResponse("{not json", {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          })
-        }
-        return HttpResponse.json(events(1, 2))
-      }),
-      bb.addEventListener("connection", () => {}),
-    )
-    const cli = harness([
-      "threads",
-      "follow-events",
-      "--thread-id",
-      "thr_1",
-      "--server-url",
-      serverUrl,
-    ])
-    const exit = runCli(cli.environment)
-    const lines = await cli.waitForLines(3)
-    cli.controller.abort()
-    expect(await exit).toBe(0)
-    expect(calls).toBe(3)
-    expect(lines.map((line) => line["Type"])).toEqual(["connected", "event", "event"])
-  }, 10_000)
-
-  test("does not print provider.env-resolved, whose data holds environment values", async () => {
-    const bb = ws.link(socketUrl)
-    server.use(
-      http.get(eventsUrl, () =>
-        HttpResponse.json([
-          {
-            id: "evt_1",
-            seq: 1,
-            type: "provider.env-resolved",
-            threadId: "thr_1",
-            data: { env: { TOKEN: "secret" } },
-          },
-          { id: "evt_2", seq: 2, type: "turn/started", threadId: "thr_1", data: {} },
-        ]),
-      ),
-      bb.addEventListener("connection", () => {}),
-    )
-    const cli = harness([
-      "threads",
-      "follow-events",
-      "--thread-id",
-      "thr_1",
-      "--server-url",
-      serverUrl,
-    ])
-    const exit = runCli(cli.environment)
-    const lines = await cli.waitForLines(2)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    cli.controller.abort()
-    expect(await exit).toBe(0)
-    expect(JSON.stringify(cli.lines())).not.toContain("secret")
-    expect(lines.map((line) => recordSchema.parse(line["Event"] ?? {})["type"])).toEqual([
-      undefined,
-      "turn/started",
-    ])
   })
 })
 

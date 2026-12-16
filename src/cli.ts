@@ -10,7 +10,7 @@ import { followThreadEvents } from "./events.ts"
 import { isDecision, resolveInteraction } from "./interactions.ts"
 import { exitServerError, followChanges } from "./follow.ts"
 import { renderHelp } from "./help.ts"
-import { formatRecord, type OutputRecord } from "./output.ts"
+import { createRecordWriter, formatRecord } from "./output.ts"
 import { resolveServerUrl, toWebSocketUrl } from "./server-url.ts"
 import { parseTargets } from "./targets.ts"
 
@@ -22,7 +22,7 @@ export type CliEnvironment = {
   env: Record<string, string | undefined>
   homeDir: string
   readFile: (path: string) => string
-  stdout: (text: string) => void
+  stdout: (text: string) => void | Promise<void>
   stderr: (text: string) => void
   createSocket: (url: string) => WebSocket
   fetch: typeof fetch
@@ -45,10 +45,10 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
   const parsed = parseArgs(cliDefinition, environment.argv, environment.readFile)
   switch (parsed.kind) {
     case "version":
-      environment.stdout(`${packageJson.version}\n`)
+      await environment.stdout(`${packageJson.version}\n`)
       return 0
     case "help":
-      environment.stdout(renderHelp(cliDefinition, parsed.path))
+      await environment.stdout(renderHelp(cliDefinition, parsed.path))
       return 0
     case "error":
       environment.stderr(`${cliDefinition.name}: ${parsed.message}\n`)
@@ -104,8 +104,20 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
       environment.stderr(`${cliDefinition.name}: ${result.message}\n`)
       return result.usage ? exitUsageError : exitServerError
     }
-    environment.stdout(`${formatRecord(result.record, output)}\n`)
+    await environment.stdout(`${formatRecord(result.record, output)}\n`)
     return 0
+  }
+
+  const maxEvents = parsed.parameters["max-events"]
+  if (
+    maxEvents !== undefined &&
+    (typeof maxEvents !== "string" ||
+      !/^\d+$/u.test(maxEvents) ||
+      Number(maxEvents) < 1 ||
+      !Number.isSafeInteger(Number(maxEvents)))
+  ) {
+    environment.stderr(`${cliDefinition.name}: --max-events must be a positive safe integer\n`)
+    return exitUsageError
   }
 
   const common = {
@@ -113,7 +125,8 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
     websocketUrl: websocketUrl.value,
     reconnect: parsed.parameters["reconnect"] !== false,
     createSocket: environment.createSocket,
-    write: (record: OutputRecord) => environment.stdout(`${formatRecord(record, output)}\n`),
+    maxEvents: maxEvents === undefined ? undefined : Number(maxEvents),
+    write: createRecordWriter(output, environment.stdout, environment.signal),
     log: (message: string) => {
       if (debug) {
         environment.stderr(`${cliDefinition.name}: ${message}\n`)
@@ -129,8 +142,12 @@ export async function runCli(environment: CliEnvironment): Promise<number> {
       environment.stderr(`${cliDefinition.name}: --thread-id must look like thr_...\n`)
       return exitUsageError
     }
-    if (typeof afterSeq !== "string" || !/^\d+$/u.test(afterSeq)) {
-      environment.stderr(`${cliDefinition.name}: --after-seq must be a non-negative integer\n`)
+    if (
+      typeof afterSeq !== "string" ||
+      !/^\d+$/u.test(afterSeq) ||
+      !Number.isSafeInteger(Number(afterSeq))
+    ) {
+      environment.stderr(`${cliDefinition.name}: --after-seq must be a non-negative safe integer\n`)
       return exitUsageError
     }
     return followThreadEvents({
@@ -161,23 +178,35 @@ function isMain(): boolean {
   }
 }
 
+function isBrokenPipe(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "EPIPE"
+}
+
 if (isMain()) {
   const controller = new AbortController()
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => controller.abort())
   }
-  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
-    if (error.code === "EPIPE") {
-      process.exit(0)
+  process.stdout.on("error", (error: Error) => {
+    if (isBrokenPipe(error)) {
+      controller.abort()
     }
-    process.exit(exitOtherError)
   })
   runCli({
     argv: process.argv.slice(2),
     env: process.env,
     homeDir: homedir(),
     readFile: (path) => readFileSync(path, "utf8"),
-    stdout: (text) => process.stdout.write(text),
+    stdout: (text) =>
+      new Promise((resolve, reject) => {
+        process.stdout.write(text, (error) => {
+          if (error) {
+            reject(error)
+          } else {
+            resolve()
+          }
+        })
+      }),
     stderr: (text) => process.stderr.write(text),
     createSocket: (url) => new WebSocket(url),
     fetch: globalThis.fetch,
@@ -185,10 +214,12 @@ if (isMain()) {
   }).then(
     (code) => process.exit(code),
     (error: unknown) => {
-      process.stderr.write(
-        `${cliDefinition.name}: ${error instanceof Error ? (error.stack ?? error.message) : errorMessage(error)}\n`,
+      if (isBrokenPipe(error)) {
+        process.exit(0)
+      }
+      process.stderr.write(`${cliDefinition.name}: ${errorMessage(error)}\n`, () =>
+        process.exit(exitOtherError),
       )
-      process.exit(exitOtherError)
     },
   )
 }

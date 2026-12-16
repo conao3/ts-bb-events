@@ -1,4 +1,5 @@
-import type { OutputRecord } from "./output.ts"
+import { errorMessage } from "./errors.ts"
+import type { OutputRecord, RecordWriter } from "./output.ts"
 import { pascalCaseKeys, pascalCaseRecord } from "./output.ts"
 import { parseServerMessage, pingMessage, subscribeMessage } from "./protocol.ts"
 import type { ServerTarget } from "./targets.ts"
@@ -6,15 +7,18 @@ import type { ServerTarget } from "./targets.ts"
 export const initialReconnectDelayMs = 1000
 export const maxReconnectDelayMs = 30_000
 export const reconnectDelayMultiplier = 1.5
+export const openTimeoutMs = 30_000
 export const pingIntervalMs = 30_000
+export const pongTimeoutMs = 10_000
 
 export type FollowOptions = {
   serverUrl: string
   websocketUrl: string
   targets: readonly ServerTarget[]
   reconnect: boolean
+  maxEvents?: number
   createSocket: (url: string) => WebSocket
-  write: (record: OutputRecord) => void
+  write: RecordWriter
   log: (message: string) => void
   signal: AbortSignal
 }
@@ -27,110 +31,169 @@ export function nextReconnectDelay(delayMs: number): number {
 }
 
 export function followChanges(options: FollowOptions): Promise<number> {
-  return new Promise((resolve) => {
-    let socket: WebSocket | null = null
-    let pingTimer: ReturnType<typeof setInterval> | null = null
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  return new Promise((resolve, reject) => {
+    let detachSocket: (() => void) | undefined
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let reconnectDelayMs = initialReconnectDelayMs
     let connectedOnce = false
-    let finished = false
+    let events = 0
 
-    const stopPing = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer)
-        pingTimer = null
-      }
+    const stop = () => {
+      clearTimeout(reconnectTimer)
+      detachSocket?.()
     }
 
-    const finish = (code: number) => {
-      if (finished) {
+    const abort = () => {
+      stop()
+      resolve(exitSuccess)
+    }
+
+    const fail = (error: unknown) => {
+      stop()
+      options.signal.removeEventListener("abort", abort)
+      reject(error)
+    }
+
+    const write = (record: OutputRecord) => {
+      const written = options.write(record)
+      void written.catch(fail)
+      return written
+    }
+
+    const finish = (code: number, written: Promise<void>) => {
+      stop()
+      void written.then(() => {
+        options.signal.removeEventListener("abort", abort)
+        resolve(code)
+      }, fail)
+    }
+
+    const disconnect = (code: number, reason: string) => {
+      detachSocket?.()
+      const delayMs = options.reconnect ? reconnectDelayMs : null
+      const written = write({
+        Type: "disconnected",
+        Code: code,
+        Reason: reason,
+        ReconnectDelayMs: delayMs,
+      })
+      if (delayMs === null) {
+        finish(exitServerError, written)
         return
       }
-      finished = true
-      stopPing()
-      if (reconnectTimer !== null) {
-        clearTimeout(reconnectTimer)
-        reconnectTimer = null
-      }
-      const current = socket
-      socket = null
-      current?.close()
-      resolve(code)
+      reconnectDelayMs = nextReconnectDelay(delayMs)
+      reconnectTimer = setTimeout(connect, delayMs)
     }
 
-    const connect = () => {
-      reconnectTimer = null
+    function connect() {
       options.log(`connecting to ${options.websocketUrl}`)
-      const current = options.createSocket(options.websocketUrl)
-      socket = current
+      let current: WebSocket
+      try {
+        current = options.createSocket(options.websocketUrl)
+      } catch (error) {
+        disconnect(1006, errorMessage(error))
+        return
+      }
 
-      current.addEventListener("open", () => {
-        if (socket !== current) {
-          return
-        }
-        current.send(subscribeMessage(options.targets))
-        options.write({
-          Type: "connected",
-          ServerUrl: options.serverUrl,
-          Targets: pascalCaseKeys(options.targets),
-          Reconnected: connectedOnce,
-        })
-        connectedOnce = true
-        reconnectDelayMs = initialReconnectDelayMs
-        pingTimer = setInterval(() => current.send(pingMessage), pingIntervalMs)
-      })
+      const listeners = new AbortController()
+      const { signal } = listeners
+      let timer = setTimeout(() => disconnect(1006, "WebSocket handshake timed out"), openTimeoutMs)
+      let awaitingPong = false
+      detachSocket = () => {
+        detachSocket = undefined
+        clearTimeout(timer)
+        listeners.abort()
+        current.close()
+      }
 
-      current.addEventListener("message", (event) => {
-        if (socket !== current) {
-          return
+      const send = (message: string): boolean => {
+        try {
+          current.send(message)
+          return true
+        } catch (error) {
+          disconnect(1006, errorMessage(error))
+          return false
         }
-        const parsed = parseServerMessage(event.data)
-        switch (parsed.kind) {
-          case "pong":
+      }
+
+      const schedulePing = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (send(pingMessage)) {
+            awaitingPong = true
+            timer = setTimeout(() => disconnect(1006, "WebSocket pong timed out"), pongTimeoutMs)
+          }
+        }, pingIntervalMs)
+      }
+
+      current.addEventListener(
+        "open",
+        () => {
+          if (!send(subscribeMessage(options.targets))) {
             return
-          case "invalid":
-            options.log(`ignored a server frame: ${parsed.error}`)
-            return
-          case "message":
-            options.write(pascalCaseRecord(parsed.message))
-        }
-      })
+          }
+          void write({
+            Type: "connected",
+            ServerUrl: options.serverUrl,
+            Targets: pascalCaseKeys(options.targets),
+            Reconnected: connectedOnce,
+          })
+          connectedOnce = true
+          schedulePing()
+        },
+        { signal },
+      )
 
-      current.addEventListener("error", () => {
-        options.log("socket error")
-      })
+      current.addEventListener(
+        "message",
+        (event) => {
+          const parsed = parseServerMessage(event.data)
+          switch (parsed.kind) {
+            case "pong":
+              reconnectDelayMs = initialReconnectDelayMs
+              if (awaitingPong) {
+                awaitingPong = false
+                schedulePing()
+              }
+              return
+            case "invalid":
+              options.log(`ignored a server frame: ${parsed.error}`)
+              return
+            case "message": {
+              reconnectDelayMs = initialReconnectDelayMs
+              const written = write(pascalCaseRecord(parsed.message))
+              events++
+              if (events === options.maxEvents) {
+                finish(exitSuccess, written)
+              }
+            }
+          }
+        },
+        { signal },
+      )
 
-      current.addEventListener("close", (event) => {
-        if (socket !== current) {
-          return
-        }
-        socket = null
-        stopPing()
-        if (options.signal.aborted) {
-          finish(exitSuccess)
-          return
-        }
-        const delayMs = options.reconnect ? reconnectDelayMs : null
-        options.write({
-          Type: "disconnected",
-          Code: event.code,
-          Reason: event.reason,
-          ReconnectDelayMs: delayMs,
-        })
-        if (delayMs === null) {
-          finish(exitServerError)
-          return
-        }
-        reconnectDelayMs = nextReconnectDelay(delayMs)
-        reconnectTimer = setTimeout(connect, delayMs)
-      })
+      current.addEventListener(
+        "error",
+        () => {
+          options.log("socket error")
+        },
+        { signal },
+      )
+
+      current.addEventListener(
+        "close",
+        (event) => {
+          disconnect(event.code, event.reason)
+        },
+        { signal },
+      )
     }
 
     if (options.signal.aborted) {
-      finish(exitSuccess)
+      resolve(exitSuccess)
       return
     }
-    options.signal.addEventListener("abort", () => finish(exitSuccess), { once: true })
+    options.signal.addEventListener("abort", abort, { once: true })
     connect()
   })
 }
