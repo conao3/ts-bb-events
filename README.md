@@ -28,10 +28,17 @@ This is an unofficial tool. It speaks bb's realtime socket (`/ws`), which bb use
 
 Targets Linux and macOS with Node 26; tested on Linux.
 
+## Installation
+
+```sh
+npm install @conao3/bb-events
+npx bb-events --help
+```
+
 ## Usage
 
 ```sh
-nix run github:conao3/ts-bb-events -- changes follow-changes
+npx bb-events changes follow-changes
 ```
 
 ```text
@@ -139,3 +146,8 @@ nix build      # the packaged command in ./result/bin/bb-events
 ## License
 
 Apache-2.0
+
+## Release
+
+Run `gh workflow run release.yml --ref master -f version_bump=patch` from the repository root.
+Choose `minor` or `major` for a larger bump. The workflow updates the CLI version, pushes the commit and tag, publishes to npm via OIDC, and creates a GitHub Release.

@@ -12,3 +12,15 @@
 - Tests use MSW (`ws.link`) to intercept Node's built-in `WebSocket`; an unhandled frame fails the test. Test hosts use reserved domains (`example.test`). Do not put real host names, tailnet URLs or thread ids in the repo.
 - From the Nix devShell, run `vp run check` before committing. When `pnpm-lock.yaml` changes, update the `fetchPnpmDeps` hash in `flake.nix` and run `nix build`.
 - Commit messages, code comments, test names and documents are written in English.
+
+## Installation
+
+```sh
+npm install @conao3/bb-events
+npx bb-events --help
+```
+
+## Release
+
+Run `gh workflow run release.yml --ref master -f version_bump=patch` from the repository root.
+Choose `minor` or `major` for a larger bump. The workflow updates the CLI version, pushes the commit and tag, publishes to npm via OIDC, and creates a GitHub Release.

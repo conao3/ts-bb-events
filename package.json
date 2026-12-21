@@ -19,10 +19,12 @@
     "node": ">=26.12.0"
   },
   "bin": {
-    "bb-events": "./dist/cli.mjs"
+    "bb-events": "dist/cli.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "start": "node src/cli.ts",
@@ -35,5 +37,8 @@
     "@types/node": "^26.6.12",
     "msw": "^3.0.10",
     "vite-plus": "1.10.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
