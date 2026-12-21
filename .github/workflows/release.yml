@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@v32.1.0
+      - uses: cachix/install-nix-action@v32.1.1
       - name: Choose version
         id: version
         env:
@@ -75,7 +75,7 @@ jobs:
         run: nix develop --command vp install
       - name: Pack
         run: nix develop --command vp pack
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
           registry-url: https://registry.npmjs.org
@@ -142,10 +142,10 @@ jobs:
         with:
           ref: v${{ needs.check.outputs.version }}
           persist-credentials: false
-      - uses: cachix/install-nix-action@v32.1.0
+      - uses: cachix/install-nix-action@v32.1.1
       - run: nix develop --command vp install
       - run: nix develop --command vp pack
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
           registry-url: https://registry.npmjs.org
