@@ -77,7 +77,7 @@ bb-events threads follow-events --thread-id thr_abc --after-seq 120
 - Other changes of the thread (status, interactions, title) are printed as `changed` lines; `events-appended` itself is not printed, since the events follow.
 - After a reconnect it fetches from the last processed `seq`, recovering missed events without reprinting already processed sequences.
 - It fetches events from the server's `GET /api/v1/threads/:id/events` (the route the `bb` CLI uses), at most 100 per request. Dense sequences are fetched up to 8 pages at a time and printed in `seq` order. If a gap makes a prefetched cursor unusable, it resumes from the last confirmed sequence.
-- A failed fetch is retried after 0.5 s, doubling up to 10 s, without waiting for another notification.
+- A fetch that fails or takes longer than 30 s is retried after 0.5 s, doubling up to 10 s, without waiting for another notification.
 - `provider.env-resolved` events are not printed, since their data holds environment variable values.
 - A missing thread prints `{"Type":"error","Status":404,…}` and exits with 254.
 
@@ -116,11 +116,11 @@ A structure can also be JSON or `file://<path>`.
 
 ### Server
 
-The server URL comes from the first of `--server-url`, `BB_SERVER_URL`, `serverUrl` in `~/.bb/config.json` (the file the `bb` CLI writes), and `http://127.0.0.1:38886`.
+The server URL comes from the first of `--server-url`, `BB_SERVER_URL`, `serverUrl` in `~/.bb/config.json` (the file the `bb` CLI writes), and `http://127.0.0.1:38886`. It accepts `http`, `https`, `ws` and `wss`; HTTP requests and the WebSocket each use the matching scheme. A URL with a user name or password is rejected with 252.
 
 ### Options and exit codes
 
-`bb-events help`, `bb-events changes help` and `bb-events changes follow-changes help` print the parameters. Global options: `--output json|text|table` (default `json`; `text` and `table` print tab-separated `Type`, `Entity`, `Id`, `Changes` and the rest as JSON), `--debug` (connection log on stderr), `--version`.
+`bb-events help`, `bb-events changes help` and `bb-events changes follow-changes help` print the parameters; `--help` does the same at each level. Parameters follow the subcommand; global options can stand anywhere. Global options: `--output json|text|table` (default `json`; `text` and `table` print tab-separated `Type`, `Entity`, `Id`, `Changes` and the rest as JSON), `--debug` (connection log on stderr), `--version`, `--help`.
 
 Both follow commands accept `--max-events N` to exit with 0 after writing a fixed number of records. `changes follow-changes` counts server notifications, and `threads follow-events` counts only printed thread events. Connection status lines and pongs never count.
 
@@ -128,7 +128,7 @@ The WebSocket has 30 seconds to open. Once open, the CLI sends a ping every 30 s
 
 | Exit code | Meaning                                                                                                                                                   |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0         | Interrupted (SIGINT, SIGTERM, SIGHUP) or stdout closed                                                                                                    |
+| 0         | Finished (help, version, an answered approval, `--max-events` reached), interrupted (SIGINT, SIGTERM, SIGHUP) or stdout closed                            |
 | 252       | Invalid command or parameter                                                                                                                              |
 | 254       | Server refused the request (missing thread, 400 or 404 on the events route), `resolve-interaction` failed, or the connection closed with `--no-reconnect` |
 | 255       | Any other failure                                                                                                                                         |

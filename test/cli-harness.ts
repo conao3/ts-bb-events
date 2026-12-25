@@ -2,12 +2,14 @@ import * as z from "zod"
 import type { CliEnvironment } from "../src/cli.ts"
 
 export const serverUrl = "http://bb.example.test"
+export const socketServerUrl = "ws://bb.example.test"
 export const socketUrl = "ws://bb.example.test/ws"
 export const recordSchema = z.record(z.string(), z.unknown())
 
 type Harness = {
   environment: CliEnvironment
   lines: () => Record<string, unknown>[]
+  stdout: () => string
   stderr: () => string
   controller: AbortController
   waitForLines: (count: number) => Promise<Record<string, unknown>[]>
@@ -48,7 +50,7 @@ export function harness(argv: string[]): Harness {
     }
     throw new Error(`expected ${count} lines, got ${JSON.stringify(lines())}`)
   }
-  return { environment, lines, stderr: () => err, controller, waitForLines }
+  return { environment, lines, stdout: () => out, stderr: () => err, controller, waitForLines }
 }
 
 export const followArgs = ["changes", "follow-changes", "--server-url", serverUrl]

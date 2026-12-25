@@ -2,11 +2,13 @@ import * as z from "zod"
 import { errorMessage } from "./errors.ts"
 import { exitServerError, exitSuccess, followChanges } from "./follow.ts"
 import type { OutputRecord, RecordWriter } from "./output.ts"
+import { toApiUrl } from "./server-url.ts"
 
 export const eventPageSize = 100
 export const pageConcurrency = 8
 export const initialRetryDelayMs = 500
 export const maxRetryDelayMs = 10_000
+export const fetchTimeoutMs = 30_000
 
 // Events whose data holds secrets, such as the provider environment variables.
 export const hiddenEventTypes: ReadonlySet<string> = new Set(["provider.env-resolved"])
@@ -31,15 +33,11 @@ export type FollowEventsOptions = {
 }
 
 export function eventsUrl(serverUrl: string, threadId: string, afterSeq: number): string {
-  const url = new URL(serverUrl)
-  url.pathname = `${url.pathname.replace(/\/+$/u, "")}/api/v1/threads/${encodeURIComponent(threadId)}/events`
-  url.search = new URLSearchParams({
+  return toApiUrl(serverUrl, `/threads/${encodeURIComponent(threadId)}/events`, {
     afterSeq: String(afterSeq),
     limit: String(eventPageSize),
     order: "asc",
-  }).toString()
-  url.hash = ""
-  return url.href
+  })
 }
 
 type FetchOutcome =
@@ -48,13 +46,32 @@ type FetchOutcome =
   | { kind: "retry"; message: string }
   | { kind: "fatal"; status: number; message: string }
 
+type PageOutcome =
+  | { kind: "page"; events: ThreadEvent[] }
+  | Exclude<FetchOutcome, { kind: "ok" | "limit" }>
+
 async function fetchPage(
   options: FollowEventsOptions,
   afterSeq: number,
   signal: AbortSignal,
-): Promise<
-  { kind: "page"; events: ThreadEvent[] } | Exclude<FetchOutcome, { kind: "ok" | "limit" }>
-> {
+): Promise<PageOutcome> {
+  const timeout = new AbortController()
+  const timer = setTimeout(
+    () => timeout.abort(new Error(`no complete response within ${fetchTimeoutMs} ms`)),
+    fetchTimeoutMs,
+  )
+  try {
+    return await requestPage(options, afterSeq, AbortSignal.any([signal, timeout.signal]))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function requestPage(
+  options: FollowEventsOptions,
+  afterSeq: number,
+  signal: AbortSignal,
+): Promise<PageOutcome> {
   let response: Response
   try {
     response = await options.fetch(eventsUrl(options.serverUrl, options.threadId, afterSeq), {

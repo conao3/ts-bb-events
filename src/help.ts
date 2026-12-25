@@ -32,7 +32,8 @@ export function renderHelp(definition: CliDefinition, path: readonly string[]): 
               : parameter.kind === "structure-list"
                 ? `--${parameter.name} <Key=Value,...> ...`
                 : `--${parameter.name} <value>`
-          return `${syntax}\n      ${parameter.description}`
+          const required = parameter.required ? " (required)" : ""
+          return `${syntax}${required}\n      ${parameter.description}`
         }),
       ),
       "",

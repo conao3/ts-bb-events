@@ -33,17 +33,17 @@ function parseShorthand(text: string): ShorthandResult {
   if (text === "") {
     return { ok: false, error: "empty shorthand structure" }
   }
-  const value: Record<string, unknown> = {}
+  const value = new Map<string, string>()
   for (const pair of text.split(",")) {
     const separator = pair.indexOf("=")
     if (separator <= 0) {
       return { ok: false, error: `expected Key=Value, got "${pair}"` }
     }
     const key = pair.slice(0, separator)
-    if (key in value) {
+    if (value.has(key)) {
       return { ok: false, error: `duplicate key "${key}"` }
     }
-    value[key] = pair.slice(separator + 1)
+    value.set(key, pair.slice(separator + 1))
   }
-  return { ok: true, value }
+  return { ok: true, value: Object.fromEntries(value) }
 }

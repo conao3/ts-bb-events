@@ -63,11 +63,17 @@ export function parseArgs(
   const global: GlobalOptions = { output: "json", debug: false }
   const words: string[] = []
   const optionTokens: string[] = []
+  let help = false
+  let misplaced: string | undefined
 
   for (let index = 0; index < argv.length; index++) {
     const token = argv[index]!
     if (token === "--version") {
       return { kind: "version" }
+    }
+    if (token === "--help") {
+      help = true
+      continue
     }
     if (token === "--debug") {
       global.debug = true
@@ -83,6 +89,9 @@ export function parseArgs(
       continue
     }
     if (isOption(token)) {
+      if (words.length < 2) {
+        misplaced ??= token
+      }
       optionTokens.push(token)
       while (argv[index + 1] !== undefined && !isOption(argv[index + 1]!)) {
         optionTokens.push(argv[++index]!)
@@ -90,6 +99,13 @@ export function parseArgs(
       continue
     }
     words.push(token)
+  }
+
+  if (misplaced !== undefined && !help) {
+    return {
+      kind: "error",
+      message: `unexpected ${misplaced} before the subcommand; use <command> <subcommand> --name value`,
+    }
   }
 
   const [commandName, subcommandName, ...rest] = words
@@ -110,7 +126,7 @@ export function parseArgs(
       message: `unknown subcommand "${subcommandName}" for "${command.name}"`,
     }
   }
-  if (rest[0] === "help") {
+  if (help || rest[0] === "help") {
     return { kind: "help", path: [command.name, subcommand.name] }
   }
   if (rest.length > 0) {

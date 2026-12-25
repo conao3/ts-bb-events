@@ -1,6 +1,7 @@
 import { http, HttpResponse, ws } from "msw"
 import { describe, expect, test, vi } from "vite-plus/test"
 import { runCli } from "../src/cli.ts"
+import { fetchTimeoutMs, initialRetryDelayMs } from "../src/events.ts"
 import { pingIntervalMs, pongTimeoutMs } from "../src/follow.ts"
 import { maxQueuedRecords } from "../src/output.ts"
 import {
@@ -10,6 +11,7 @@ import {
   harness,
   recordSchema,
   serverUrl,
+  socketServerUrl,
   socketUrl,
 } from "./cli-harness.ts"
 import { server } from "./msw.ts"
@@ -227,6 +229,61 @@ describe("thread pagination and shutdown", () => {
 })
 
 describe("bb-events threads follow-events recovery", () => {
+  test("fetches events over HTTP when the server URL has a ws scheme", async () => {
+    const bb = ws.link(socketUrl)
+    server.use(
+      http.get(eventsUrl, () => HttpResponse.json(events(1, 1))),
+      bb.addEventListener("connection", () => {}),
+    )
+    const cli = harness([
+      "threads",
+      "follow-events",
+      "--thread-id",
+      "thr_1",
+      "--server-url",
+      socketServerUrl,
+      "--max-events",
+      "1",
+    ])
+    expect(await runCli(cli.environment)).toBe(0)
+    expect(cli.lines()).toMatchObject([
+      { Type: "connected", ServerUrl: socketServerUrl },
+      { Type: "event", Event: { seq: 1 } },
+    ])
+  })
+
+  test("times out an unanswered fetch and retries it", async () => {
+    vi.useFakeTimers()
+    const cli = harness([...threadArgs, "--max-events", "1"])
+    try {
+      const bb = ws.link(socketUrl)
+      server.use(bb.addEventListener("connection", () => {}))
+      const started = createGate()
+      let calls = 0
+      cli.environment.fetch = (_input, init) => {
+        calls++
+        if (calls > 1) {
+          return Promise.resolve(Response.json(events(1, 1)))
+        }
+        started.resolve()
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+        })
+      }
+      const exit = runCli(cli.environment)
+      await started.promise
+      await vi.advanceTimersByTimeAsync(fetchTimeoutMs - 1)
+      expect(calls).toBe(1)
+      await vi.advanceTimersByTimeAsync(1 + initialRetryDelayMs)
+      expect(calls).toBe(2)
+      expect(await exit).toBe(0)
+      expect(cli.lines().map((line) => line["Type"])).toEqual(["connected", "event"])
+    } finally {
+      cli.controller.abort()
+      vi.useRealTimers()
+    }
+  })
+
   test("retries a failed or broken fetch without waiting for another notification", async () => {
     const bb = ws.link(socketUrl)
     let calls = 0

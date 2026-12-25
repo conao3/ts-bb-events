@@ -29,6 +29,7 @@ export const globalOptionsHelp: readonly string[] = [
   "--output json|text|table  Output format of each line (default: json)",
   "--debug                   Log connection details to stderr",
   "--version                 Print the version and exit",
+  "--help                    Print help for the command and exit",
 ]
 
 export const cliDefinition: CliDefinition = {

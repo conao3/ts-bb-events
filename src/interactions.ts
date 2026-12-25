@@ -1,6 +1,7 @@
 import * as z from "zod"
 import { errorMessage } from "./errors.ts"
 import type { OutputRecord } from "./output.ts"
+import { toApiUrl } from "./server-url.ts"
 
 export const decisions = ["allow_once", "allow_for_session", "deny"] as const
 export type Decision = (typeof decisions)[number]
@@ -88,12 +89,10 @@ function interactionUrl(
   interactionId: string,
   suffix: string,
 ): string {
-  const url = new URL(serverUrl)
-  const base = url.pathname.replace(/\/+$/u, "")
-  url.pathname = `${base}/api/v1/threads/${encodeURIComponent(threadId)}/interactions/${encodeURIComponent(interactionId)}${suffix}`
-  url.search = ""
-  url.hash = ""
-  return url.href
+  return toApiUrl(
+    serverUrl,
+    `/threads/${encodeURIComponent(threadId)}/interactions/${encodeURIComponent(interactionId)}${suffix}`,
+  )
 }
 
 async function readJson(response: Response): Promise<unknown> {

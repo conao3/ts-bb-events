@@ -42,6 +42,9 @@ export function toWebSocketUrl(serverUrl: string): WebSocketUrlResult {
   } catch {
     return { ok: false, error: `invalid server URL "${serverUrl}"` }
   }
+  if (url.username !== "" || url.password !== "") {
+    return { ok: false, error: "the server URL must not contain a user name or password" }
+  }
   if (url.protocol === "http:") {
     url.protocol = "ws:"
   } else if (url.protocol === "https:") {
@@ -53,4 +56,21 @@ export function toWebSocketUrl(serverUrl: string): WebSocketUrlResult {
   url.search = ""
   url.hash = ""
   return { ok: true, value: url.href }
+}
+
+export function toApiUrl(
+  serverUrl: string,
+  path: string,
+  query: Record<string, string> = {},
+): string {
+  const url = new URL(serverUrl)
+  if (url.protocol === "ws:") {
+    url.protocol = "http:"
+  } else if (url.protocol === "wss:") {
+    url.protocol = "https:"
+  }
+  url.pathname = `${url.pathname.replace(/\/+$/u, "")}/api/v1${path}`
+  url.search = new URLSearchParams(query).toString()
+  url.hash = ""
+  return url.href
 }

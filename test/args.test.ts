@@ -25,6 +25,32 @@ describe("parseArgs", () => {
     })
   })
 
+  test("shows help for --help at every level", () => {
+    expect(parse(["--help"])).toEqual({ kind: "help", path: [] })
+    expect(parse(["changes", "--help"])).toEqual({ kind: "help", path: ["changes"] })
+    const path = ["changes", "follow-changes"]
+    expect(parse([...path, "--help"])).toEqual({ kind: "help", path })
+    expect(parse(["--help", ...path])).toEqual({ kind: "help", path })
+    expect(parse([...path, "--server-url", "http://a.test", "--help"])).toEqual({
+      kind: "help",
+      path,
+    })
+    expect(parse(["nope", "--help"])).toMatchObject({ kind: "error" })
+  })
+
+  test("rejects a parameter before the subcommand instead of showing help", () => {
+    for (const argv of [
+      ["--nope"],
+      ["--server-url", "http://a.test", "changes", "follow-changes"],
+      ["changes", "--no-reconnect", "follow-changes"],
+    ]) {
+      expect(parse(argv)).toMatchObject({
+        kind: "error",
+        message: expect.stringContaining("before the subcommand"),
+      })
+    }
+  })
+
   test("returns version for --version anywhere", () => {
     expect(parse(["changes", "--version"])).toEqual({ kind: "version" })
   })

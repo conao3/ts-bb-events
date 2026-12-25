@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vite-plus/test"
 import { formatRecord, pascalCaseKeys } from "../src/output.ts"
 import { parseServerMessage } from "../src/protocol.ts"
-import { defaultServerUrl, resolveServerUrl, toWebSocketUrl } from "../src/server-url.ts"
+import { defaultServerUrl, resolveServerUrl, toApiUrl, toWebSocketUrl } from "../src/server-url.ts"
+import { parseStructure } from "../src/shorthand.ts"
 import { parseTargets } from "../src/targets.ts"
 
 describe("parseTargets", () => {
@@ -30,6 +31,33 @@ describe("parseTargets", () => {
     expect(parseTargets([{ Kind: "thread-timeline", ThreadId: "thr_1" }]).ok).toBe(false)
     expect(parseTargets([{ Kind: "thread-detail" }]).ok).toBe(false)
     expect(parseTargets([{ Kind: "thread-list", ThreadId: "thr_1" }]).ok).toBe(false)
+  })
+})
+
+describe("parseStructure", () => {
+  test("parses shorthand and JSON objects", () => {
+    expect(parseStructure("Kind=a,Value=x=y")).toEqual({
+      ok: true,
+      value: { Kind: "a", Value: "x=y" },
+    })
+    expect(parseStructure(' {"Kind":"a"}\n')).toEqual({ ok: true, value: { Kind: "a" } })
+  })
+
+  test("rejects empty, malformed and duplicate input", () => {
+    for (const text of ["", "Kind", "=a", "Kind=a,", "Kind=a,Kind=b", "{"]) {
+      expect(parseStructure(text).ok).toBe(false)
+    }
+  })
+
+  test("keeps keys named after Object.prototype members, so that targets reject them", () => {
+    for (const key of ["constructor", "__proto__"]) {
+      const structure = parseStructure(`Kind=thread-list,${key}=x`)
+      if (!structure.ok) {
+        throw new Error(structure.error)
+      }
+      expect(Object.keys(structure.value)).toEqual(["Kind", key])
+      expect(parseTargets([structure.value]).ok).toBe(false)
+    }
   })
 })
 
@@ -81,6 +109,17 @@ describe("toWebSocketUrl", () => {
   test("rejects other schemes and invalid URLs", () => {
     expect(toWebSocketUrl("ftp://bb.example.test").ok).toBe(false)
     expect(toWebSocketUrl("not a url").ok).toBe(false)
+  })
+})
+
+describe("toApiUrl", () => {
+  test("uses the HTTP scheme, keeps the path prefix and replaces the query", () => {
+    expect(toApiUrl("wss://bb.example.test:38443/prefix/?a=1#b", "/threads", { limit: "1" })).toBe(
+      "https://bb.example.test:38443/prefix/api/v1/threads?limit=1",
+    )
+    expect(toApiUrl("ws://bb.example.test", "/threads")).toBe(
+      "http://bb.example.test/api/v1/threads",
+    )
   })
 })
 

@@ -1,5 +1,6 @@
 import { http, HttpResponse, ws } from "msw"
 import { describe, expect, test } from "vite-plus/test"
+import packageJson from "../package.json" with { type: "json" }
 import { runCli } from "../src/cli.ts"
 import {
   events,
@@ -8,6 +9,7 @@ import {
   harness,
   recordSchema,
   serverUrl,
+  socketServerUrl,
   socketUrl,
 } from "./cli-harness.ts"
 import { server } from "./msw.ts"
@@ -111,6 +113,20 @@ describe("bb-events changes follow-changes", () => {
     ])
   })
 
+  test("rejects a server URL with credentials without printing them", async () => {
+    const cli = harness([
+      "changes",
+      "follow-changes",
+      "--debug",
+      "--server-url",
+      "http://user:hunter2@bb.example.test",
+    ])
+    expect(await runCli(cli.environment)).toBe(252)
+    expect(cli.stderr()).toContain("must not contain a user name or password")
+    expect(cli.stderr()).not.toContain("hunter2")
+    expect(cli.stdout()).toBe("")
+  })
+
   test("exits with 252 and a message for bad parameters", async () => {
     const cli = harness([...followArgs, "--targets", "Kind=thread-detail"])
     expect(await runCli(cli.environment)).toBe(252)
@@ -121,8 +137,14 @@ describe("bb-events changes follow-changes", () => {
   test("prints help and the version", async () => {
     const help = harness(["changes", "follow-changes", "help"])
     expect(await runCli(help.environment)).toBe(0)
+    expect(help.stdout()).toContain("--targets <Key=Value,...> ...\n")
+    const required = harness(["threads", "follow-events", "--help"])
+    expect(await runCli(required.environment)).toBe(0)
+    expect(required.stdout()).toContain("--thread-id <value> (required)\n")
+    expect(required.stdout()).toContain("--after-seq <value>\n")
     const version = harness(["--version"])
     expect(await runCli(version.environment)).toBe(0)
+    expect(version.stdout()).toBe(`${packageJson.version}\n`)
   })
 })
 
@@ -362,6 +384,47 @@ describe("bb-events interactions resolve-interaction", () => {
     ])
     expect(cli.lines()).toEqual([
       { Id: "pint_1", ThreadId: "thr_1", Status: "resolving", Decision: "allow_for_session" },
+    ])
+  })
+
+  test("grants exactly the requested permissions for a permission request", async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(interactionUrl, () =>
+        HttpResponse.json({
+          ...commandApproval,
+          payload: {
+            kind: "approval",
+            subject: {
+              kind: "permission_grant",
+              permissions: { network: { enabled: false }, fileSystem: { read: ["/srv/data"] } },
+            },
+          },
+        }),
+      ),
+      http.post(`${interactionUrl}/resolve`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ ...commandApproval, status: "resolving" })
+      }),
+    )
+    const cli = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "allow_once",
+      "--server-url",
+      socketServerUrl,
+    ])
+    expect(await runCli(cli.environment)).toBe(0)
+    expect(bodies).toEqual([
+      {
+        decision: "allow_once",
+        grantedPermissions: { network: null, fileSystem: { read: ["/srv/data"], write: [] } },
+      },
     ])
   })
 
