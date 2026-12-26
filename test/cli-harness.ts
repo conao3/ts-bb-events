@@ -53,6 +53,17 @@ export function harness(argv: string[]): Harness {
   return { environment, lines, stdout: () => out, stderr: () => err, controller, waitForLines }
 }
 
+// Polls without setTimeout, so it neither waits for nor advances faked timers.
+export async function waitUntil(condition: () => boolean): Promise<void> {
+  const deadline = performance.now() + 2000
+  while (!condition()) {
+    if (performance.now() > deadline) {
+      throw new Error("the condition did not become true in time")
+    }
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
 export const followArgs = ["changes", "follow-changes", "--server-url", serverUrl]
 
 export const eventsUrl = `${serverUrl}/api/v1/threads/thr_1/events`

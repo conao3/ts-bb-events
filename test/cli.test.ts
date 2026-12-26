@@ -1,7 +1,8 @@
 import { http, HttpResponse, ws } from "msw"
-import { describe, expect, test } from "vite-plus/test"
+import { describe, expect, test, vi } from "vite-plus/test"
 import packageJson from "../package.json" with { type: "json" }
 import { runCli } from "../src/cli.ts"
+import { initialReconnectDelayMs } from "../src/follow.ts"
 import {
   events,
   eventsUrl,
@@ -11,6 +12,7 @@ import {
   serverUrl,
   socketServerUrl,
   socketUrl,
+  waitUntil,
 } from "./cli-harness.ts"
 import { server } from "./msw.ts"
 
@@ -89,14 +91,25 @@ describe("bb-events changes follow-changes", () => {
       }),
     )
     const cli = harness(followArgs)
-    const exit = runCli(cli.environment)
-    const lines = await cli.waitForLines(3)
-    cli.controller.abort()
-    expect(await exit).toBe(0)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const exit = runCli(cli.environment)
+      await waitUntil(() => cli.lines().length >= 2)
+      await vi.advanceTimersByTimeAsync(initialReconnectDelayMs - 1)
+      expect(connections).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await waitUntil(() => cli.lines().length >= 3)
+      cli.controller.abort()
+      expect(await exit).toBe(0)
+    } finally {
+      cli.controller.abort()
+      vi.useRealTimers()
+    }
+    const lines = cli.lines()
     expect(lines.map((line) => line["Type"])).toEqual(["connected", "disconnected", "connected"])
     expect(lines[1]).toMatchObject({ Code: 1011, Reason: "restart", ReconnectDelayMs: 1000 })
     expect(lines[2]).toMatchObject({ Reconnected: true })
-  }, 10_000)
+  })
 
   test("exits with 254 when the connection closes and --no-reconnect is given", async () => {
     const bb = ws.link(socketUrl)
@@ -125,6 +138,19 @@ describe("bb-events changes follow-changes", () => {
     expect(cli.stderr()).toContain("must not contain a user name or password")
     expect(cli.stderr()).not.toContain("hunter2")
     expect(cli.stdout()).toBe("")
+  })
+
+  test("does not print an unparsable server URL, which may hold a password", async () => {
+    for (const url of [
+      "http://user:hunter2@bb.example.test:99999",
+      "http://user:hunt/er2@bb.example.test",
+    ]) {
+      const cli = harness(["changes", "follow-changes", "--debug", "--server-url", url])
+      expect(await runCli(cli.environment)).toBe(252)
+      expect(cli.stderr()).toContain("server URL is invalid")
+      expect(cli.stderr()).not.toContain("hunt")
+      expect(cli.stdout()).toBe("")
+    }
   })
 
   test("exits with 252 and a message for bad parameters", async () => {
@@ -509,6 +535,29 @@ describe("bb-events interactions resolve-interaction", () => {
       "maybe",
     ])
     expect(await runCli(bad.environment)).toBe(252)
+  })
+
+  test("resolve-interaction prints why the request failed", async () => {
+    const cli = harness([
+      "interactions",
+      "resolve-interaction",
+      "--thread-id",
+      "thr_1",
+      "--interaction-id",
+      "pint_1",
+      "--decision",
+      "deny",
+      "--server-url",
+      serverUrl,
+    ])
+    cli.environment.fetch = () =>
+      Promise.reject(
+        new TypeError("fetch failed", {
+          cause: new Error("getaddrinfo ENOTFOUND bb.example.test"),
+        }),
+      )
+    expect(await runCli(cli.environment)).toBe(254)
+    expect(cli.stderr()).toBe("bb-events: fetch failed: getaddrinfo ENOTFOUND bb.example.test\n")
   })
 
   test("resolve-interaction exits 0 when interrupted during the request", async () => {

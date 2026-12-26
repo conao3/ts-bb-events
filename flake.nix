@@ -73,7 +73,8 @@
 
             pnpmDeps = pkgs.fetchPnpmDeps {
               inherit (finalAttrs) pname version src;
-              inherit pnpm;
+              # The stock pnpm has a cached helper; the overridden one builds it from source.
+              pnpm = pkgs.pnpm;
               fetcherVersion = 5;
               hash = "sha256-pCWIDN+t6KY/blXYD1AfsF3iRUoIy8o8BCFGFe99y6o=";
             };

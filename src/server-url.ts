@@ -40,7 +40,8 @@ export function toWebSocketUrl(serverUrl: string): WebSocketUrlResult {
   try {
     url = new URL(serverUrl)
   } catch {
-    return { ok: false, error: `invalid server URL "${serverUrl}"` }
+    // The value may hold a password, so it is not repeated.
+    return { ok: false, error: "the server URL is invalid" }
   }
   if (url.username !== "" || url.password !== "") {
     return { ok: false, error: "the server URL must not contain a user name or password" }

@@ -3,7 +3,9 @@ import type { OutputFormat } from "./args.ts"
 export type OutputRecord = Record<string, unknown>
 export type RecordWriter = (record: OutputRecord) => Promise<void>
 
-export const maxQueuedRecords = 256
+// One event loop turn can deliver many thousands of small frames before stdout gets to drain, so a
+// low limit would mistake a burst for a slow reader.
+export const maxQueuedRecords = 65_536
 
 export function createRecordWriter(
   format: OutputFormat,

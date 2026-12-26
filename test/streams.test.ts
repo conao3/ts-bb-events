@@ -13,6 +13,7 @@ import {
   serverUrl,
   socketServerUrl,
   socketUrl,
+  waitUntil,
 } from "./cli-harness.ts"
 import { server } from "./msw.ts"
 
@@ -303,21 +304,26 @@ describe("bb-events threads follow-events recovery", () => {
       }),
       bb.addEventListener("connection", () => {}),
     )
-    const cli = harness([
-      "threads",
-      "follow-events",
-      "--thread-id",
-      "thr_1",
-      "--server-url",
-      serverUrl,
-    ])
-    const exit = runCli(cli.environment)
-    const lines = await cli.waitForLines(3)
-    cli.controller.abort()
-    expect(await exit).toBe(0)
+    const cli = harness([...threadArgs, "--debug"])
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const exit = runCli(cli.environment)
+      for (const [index, delayMs] of [initialRetryDelayMs, initialRetryDelayMs * 2].entries()) {
+        await waitUntil(() => cli.stderr().includes(`retrying in ${delayMs} ms`))
+        await vi.advanceTimersByTimeAsync(delayMs - 1)
+        expect(calls).toBe(index + 1)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      await waitUntil(() => cli.lines().length >= 3)
+      cli.controller.abort()
+      expect(await exit).toBe(0)
+    } finally {
+      cli.controller.abort()
+      vi.useRealTimers()
+    }
     expect(calls).toBe(3)
-    expect(lines.map((line) => line["Type"])).toEqual(["connected", "event", "event"])
-  }, 10_000)
+    expect(cli.lines().map((line) => line["Type"])).toEqual(["connected", "event", "event"])
+  })
 
   test("does not print provider.env-resolved, whose data holds environment values", async () => {
     const bb = ws.link(socketUrl)

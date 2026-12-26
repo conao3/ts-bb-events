@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test"
+import { errorMessage } from "../src/errors.ts"
 import { formatRecord, pascalCaseKeys } from "../src/output.ts"
 import { parseServerMessage } from "../src/protocol.ts"
 import { defaultServerUrl, resolveServerUrl, toApiUrl, toWebSocketUrl } from "../src/server-url.ts"
@@ -120,6 +121,19 @@ describe("toApiUrl", () => {
     expect(toApiUrl("ws://bb.example.test", "/threads")).toBe(
       "http://bb.example.test/api/v1/threads",
     )
+  })
+})
+
+const failed = (cause?: unknown): string => errorMessage(new TypeError("fetch failed", { cause }))
+
+describe("errorMessage", () => {
+  test("appends the message of the cause, or its code when the message is empty", () => {
+    expect(failed()).toBe("fetch failed")
+    expect(failed(new Error("connect ECONNREFUSED"))).toBe("fetch failed: connect ECONNREFUSED")
+    expect(failed(Object.assign(new AggregateError([]), { code: "ECONNREFUSED" }))).toBe(
+      "fetch failed: ECONNREFUSED",
+    )
+    expect(errorMessage("text")).toBe("text")
   })
 })
 
