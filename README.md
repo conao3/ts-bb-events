@@ -34,10 +34,10 @@ Pipe the stream into `jq`, an Emacs process filter, or any line-oriented consume
 
 ## Commands
 
-| Command | Description |
-| :--- | :--- |
-| `bb-events changes follow-changes [--targets "..."]` | Stream realtime change notifications for the selected targets as NDJSON |
-| `bb-events threads follow-events --thread-id <id> [--after-seq <n>]` | Follow events for a single thread, optionally resuming after a sequence number |
+| Command                                                                                                 | Description                                                                        |
+| :------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------- |
+| `bb-events changes follow-changes [--targets "..."]`                                                    | Stream realtime change notifications for the selected targets as NDJSON            |
+| `bb-events threads follow-events --thread-id <id> [--after-seq <n>]`                                    | Follow events for a single thread, optionally resuming after a sequence number     |
 | `bb-events interactions resolve-interaction --thread-id <id> --interaction-id <id> --decision <choice>` | Respond to a pending interaction with `allow_once`, `allow_for_session`, or `deny` |
 
 Examples:
